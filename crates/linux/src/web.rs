@@ -162,7 +162,6 @@ impl Panel {
                 "--use-angle=gl",
                 "--enable-gpu-rasterization",
                 "--enable-smooth-scrolling",
-                "--password-store=basic",
                 "--disable-extensions",
                 "--disable-sync",
                 "--disable-component-update",

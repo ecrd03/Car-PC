@@ -14,6 +14,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn app_icon() -> Option<IconData> {
+    let img = image::load_from_memory(include_bytes!("../../assets/carpc.png"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = img.dimensions();
+    Some(IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
 fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--maps-view") {
         if let Some(parent) = std::env::args().nth(2).and_then(|v| v.parse().ok()) {
@@ -24,12 +36,16 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    let mut viewport = ViewportBuilder::default()
+        .with_inner_size([674., 379.])
+        .with_min_inner_size([640., 360.])
+        .with_fullscreen(std::env::args().any(|a| a == "--fullscreen"))
+        .with_app_id("carpc");
+    if let Some(icon) = app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let opts = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_inner_size([674., 379.])
-            .with_min_inner_size([640., 360.])
-            .with_fullscreen(std::env::args().any(|a| a == "--fullscreen"))
-            .with_app_id("carpc"),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -456,8 +472,8 @@ impl eframe::App for CarApp {
                     ("Maps", NavIcon::Maps, Screen::Maps),
                     ("Dashcam", NavIcon::Dashcam, Screen::Dashcam),
                     ("OBD-2", NavIcon::Vehicle, Screen::Drive),
-                    ("Settings", NavIcon::Settings, Screen::Settings),
                     ("Apps", NavIcon::Apps, Screen::Apps),
+                    ("Settings", NavIcon::Settings, Screen::Settings),
                 ]
                 .into_iter()
                 .enumerate()
