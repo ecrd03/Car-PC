@@ -1,0 +1,15 @@
+[workspace]
+members = ["app", "crates/*"]
+default-members = ["app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+carpc-core = { path = "crates/core" }
+carpc-linux = { path = "crates/linux" }
+
+[profile.dev]
+debug = 0

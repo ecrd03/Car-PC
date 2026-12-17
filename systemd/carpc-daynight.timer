@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Car-PC Day/Night switcher on login and every minute
+
+[Timer]
+OnStartupSec=5s
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=true
+Unit=carpc-daynight.service
+
+[Install]
+WantedBy=timers.target

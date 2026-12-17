@@ -1,0 +1,7 @@
+/target/
+
+/config.env
+/.env
+/.aws/
+/.codex/
+/.agents/

@@ -1,0 +1,7 @@
+[Unit]
+Description=Car-PC Automatic Day/Night Theme and Night Light Switcher
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/carpc-daynight auto

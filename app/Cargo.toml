@@ -1,0 +1,13 @@
+[package]
+name = "carpc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+carpc-core.workspace = true
+carpc-linux.workspace = true
+eframe = { version = "0.31", default-features = false, features = ["glow", "x11", "default_fonts"] }
+
+image = { version = "0.25", default-features = false, features = ["png"] }
+raw-window-handle = "0.6"
+serde_json = "1"

@@ -1,0 +1,7 @@
+[package]
+name = "carpc-simulator"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+carpc-core.workspace = true
