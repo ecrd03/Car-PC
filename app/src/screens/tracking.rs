@@ -64,7 +64,7 @@ pub struct Tracker {
     zoom: u32,
     center: (f64, f64),
     follow_gps: bool,
-    had_fix: bool,
+    pinch: f32,
     scroll_accum: f32,
 }
 
@@ -135,7 +135,7 @@ impl Tracker {
             zoom: 13,
             center: DEFAULT_CENTER,
             follow_gps: true,
-            had_fix: false,
+            pinch: 0.0,
             scroll_accum: 0.0,
         }
     }
@@ -178,11 +178,10 @@ impl Tracker {
         }
     }
 
-    pub fn draw(&mut self, ui: &mut Ui, l: &Layout, area: Rect, fix: Option<(f64, f64)>) {
+    pub fn draw(&mut self, ui: &mut Ui, l: &Layout, area: Rect, fix: Option<(f64, f64)>, media_zoom: f32) {
         if let Some(pos) = fix {
-            if self.follow_gps || !self.had_fix {
+            if self.follow_gps {
                 self.center = pos;
-                self.had_fix = true;
             }
         }
 
@@ -204,12 +203,29 @@ impl Tracker {
         self.evict_if_needed();
 
         // Smooth drag-to-pan and scroll-wheel zoom directly on the map canvas.
-        let map_resp = ui.interact(area, ui.id().with("gps_map_canvas"), Sense::drag());
-        let side = 256. * l.scale;
+        let map_resp = ui.interact(area, ui.id().with("gps_map_canvas"), Sense::click_and_drag());
+        let side = 256. * l.scale * media_zoom;
         let n = (1u64 << self.zoom) as f64;
 
-        if map_resp.dragged() {
-            let delta = map_resp.drag_delta();
+        let old_zoom = self.zoom;
+        let touch = ui.input(|i| i.multi_touch()).filter(|t| area.contains(t.center_pos));
+        if let Some(t) = touch {
+            self.pinch += t.zoom_delta.log2();
+            if self.pinch.abs() >= 0.7 {
+                self.zoom = (self.zoom as i32 + self.pinch.signum() as i32).clamp(3, 19) as u32;
+                self.pinch = 0.0;
+            }
+        } else {
+            self.pinch = 0.0;
+        }
+        if map_resp.double_clicked() {
+            self.zoom = (self.zoom + 1).min(19);
+        }
+        // Respond from the first motion without waiting for the click/drag threshold.
+        if map_resp.is_pointer_button_down_on() && touch.is_none() {
+            let delta = ui.input(|i| {
+                if i.pointer.any_pressed() { Vec2::ZERO } else { i.pointer.delta() }
+            });
             if delta.length_sq() > 0.01 {
                 self.follow_gps = false;
                 let (cx, cy) = latlon_to_tile(self.center.0, self.center.1, n);
@@ -219,7 +235,7 @@ impl Tracker {
             }
         }
 
-        if map_resp.hovered() {
+        if map_resp.hovered() && touch.is_none() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.1 {
                 self.scroll_accum += scroll;
@@ -234,6 +250,20 @@ impl Tracker {
         }
 
         let n = (1u64 << self.zoom) as f64;
+        if self.zoom != old_zoom {
+            let focus = touch.map(|t| t.center_pos).or_else(|| map_resp.hover_pos());
+            if let Some(pos) = focus {
+                let offset = (pos - area.center()) / side;
+                let factor = 2f64.powi(self.zoom as i32 - old_zoom as i32) - 1.;
+                let (x, y) = latlon_to_tile(self.center.0, self.center.1, n);
+                self.center = tile_to_latlon(
+                    x + f64::from(offset.x) * factor,
+                    (y + f64::from(offset.y) * factor).clamp(0., n),
+                    n,
+                );
+                self.follow_gps = false;
+            }
+        }
         let (x, y) = latlon_to_tile(self.center.0, self.center.1, n);
         let p = ui.painter_at(area);
         p.rect_filled(area, 12. * l.scale, SURFACE);

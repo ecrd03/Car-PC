@@ -15,21 +15,69 @@ fn raw_num(n: Option<impl ToString>) -> String {
     n.map_or_else(|| "—".into(), |v| v.to_string())
 }
 
+fn range_severity(mi: Option<u16>) -> Severity {
+    mi.map_or(Severity::Normal, |v| {
+        Severity::from_low(v as f32, 99.0, 59.0, 29.0)
+    })
+}
+
+fn fuel_severity(pct: Option<u8>) -> Severity {
+    pct.map_or(Severity::Normal, |v| {
+        Severity::from_low(v as f32, 30.0, 20.0, 10.0)
+    })
+}
+
+fn oil_severity(f: Option<i16>) -> Severity {
+    f.map_or(Severity::Normal, |v| {
+        Severity::from_high(v as f32, 220.0, 235.0, 250.0)
+    })
+}
+
+fn coolant_severity(f: Option<i16>) -> Severity {
+    f.map_or(Severity::Normal, |v| {
+        Severity::from_high(v as f32, 205.0, 215.0, 225.0)
+    })
+}
+
+fn speed_severity(mph: Option<u16>) -> Severity {
+    mph.map_or(Severity::Normal, |v| {
+        Severity::from_high(v as f32, 80.0, 95.0, 115.0)
+    })
+}
+
 /// Top telemetry bar shown above Google Maps / GPS view.
-pub fn strip(ui: &Ui, l: &Layout, s: VehicleStats, stats: &[Stat]) {
+pub fn strip(ui: &Ui, l: &Layout, s: VehicleStats, stats: &[Stat], zoom: bool) {
     if stats.is_empty() {
         return;
     }
-    let step = (574. / stats.len() as f32).min(195.);
+    let available = if zoom { 494. } else { 574. };
+    let step = (available / stats.len() as f32).min(195.);
     for (i, stat) in stats.iter().enumerate() {
-        let (val, accent) = match stat {
-            Stat::Range => (value(s.range_mi, " mi"), l.colors.accent),
-            Stat::Fuel => (value(s.fuel_percent, "%"), GREEN),
-            Stat::Oil => (value(s.oil_f, " °F"), AMBER),
-            Stat::Speed => (value(s.mph, " mph"), l.colors.text),
-            Stat::Coolant => (value(s.coolant_f, " °F"), BLUE),
+        let (val, base_accent, sev) = match stat {
+            Stat::Range => (
+                value(s.range_mi, " mi"),
+                l.colors.accent,
+                range_severity(s.range_mi),
+            ),
+            Stat::Fuel => (
+                value(s.fuel_percent, "%"),
+                GREEN,
+                fuel_severity(s.fuel_percent),
+            ),
+            Stat::Oil => (value(s.oil_f, " °F"), GREEN, oil_severity(s.oil_f)),
+            Stat::Speed => (value(s.mph, " mph"), l.colors.text, speed_severity(s.mph)),
+            Stat::Coolant => (
+                value(s.coolant_f, " °F"),
+                BLUE,
+                coolant_severity(s.coolant_f),
+            ),
         };
-        let accent = l.colors.highlight(accent);
+        let accent = if sev.is_warn() {
+            sev.color(base_accent)
+        } else {
+            l.colors.highlight(base_accent)
+        };
+        let val_col = sev.color(l.colors.text);
         let label = stat.name().to_uppercase();
         let x = 16. + i as f32 * step;
         let r = l.rect(x, 8., step - 8., 40.);
@@ -61,7 +109,7 @@ pub fn strip(ui: &Ui, l: &Layout, s: VehicleStats, stats: &[Stat]) {
                 36.,
                 Align2::LEFT_CENTER,
                 16.,
-                l.colors.accent,
+                sev.color(l.colors.accent),
                 val,
             );
             continue;
@@ -71,7 +119,14 @@ pub fn strip(ui: &Ui, l: &Layout, s: VehicleStats, stats: &[Stat]) {
             r,
             rad,
             l.colors.surface,
-            Stroke::new(1. * l.scale, l.colors.border),
+            Stroke::new(
+                (if sev.is_warn() { 1.3 } else { 1.0 }) * l.scale,
+                if sev.is_warn() {
+                    alpha(accent, 180)
+                } else {
+                    l.colors.border
+                },
+            ),
             StrokeKind::Inside,
         );
         // Subtle left accent tick
@@ -96,7 +151,7 @@ pub fn strip(ui: &Ui, l: &Layout, s: VehicleStats, stats: &[Stat]) {
             36.,
             Align2::LEFT_CENTER,
             15.,
-            l.colors.text,
+            val_col,
             val,
         );
     }
@@ -110,13 +165,15 @@ pub fn draw(ui: &Ui, l: &Layout, s: VehicleStats) {
     }
     draw_speedometer_hero(ui, l, s.mph);
 
-    // 2x2 sculpted OBD-2 telemetry stat cards
+    // 2x2 sculpted OBD-2 telemetry stat cards (Normal -> Yellow -> Orange -> Red)
     let range_frac = s.range_mi.map(|v| (v as f32 / 400.0).clamp(0.0, 1.0));
-    let (range_accent, range_state) = match s.range_mi {
-        None => (l.colors.accent, "AWAITING OBD-2"),
-        Some(v) if v < 45 => (RED, "LOW RANGE"),
-        Some(v) if v < 100 => (AMBER, "MODERATE"),
-        Some(_) => (l.colors.accent, "NORMAL"),
+    let range_sev = range_severity(s.range_mi);
+    let range_state = match (s.range_mi, range_sev) {
+        (None, _) => "AWAITING OBD-2",
+        (_, Severity::Red) => "CRITICAL RANGE",
+        (_, Severity::Orange) => "LOW RANGE",
+        (_, Severity::Yellow) => "MODERATE",
+        (_, Severity::Normal) => "NORMAL",
     };
     draw_stat_card(
         ui,
@@ -127,17 +184,20 @@ pub fn draw(ui: &Ui, l: &Layout, s: VehicleStats) {
         &raw_num(s.range_mi),
         "mi",
         range_frac,
-        range_accent,
+        range_sev.color(l.colors.accent),
+        range_sev,
         range_state,
         StatIcon::Range,
     );
 
     let fuel_frac = s.fuel_percent.map(|v| (v as f32 / 100.0).clamp(0.0, 1.0));
-    let (fuel_accent, fuel_state) = match s.fuel_percent {
-        None => (GREEN, "AWAITING OBD-2"),
-        Some(v) if v <= 15 => (RED, "REFUEL SOON"),
-        Some(v) if v <= 30 => (AMBER, "LOW FUEL"),
-        Some(_) => (GREEN, "OPTIMAL"),
+    let fuel_sev = fuel_severity(s.fuel_percent);
+    let fuel_state = match (s.fuel_percent, fuel_sev) {
+        (None, _) => "AWAITING OBD-2",
+        (_, Severity::Red) => "REFUEL NOW",
+        (_, Severity::Orange) => "LOW FUEL",
+        (_, Severity::Yellow) => "MODERATE",
+        (_, Severity::Normal) => "OPTIMAL",
     };
     draw_stat_card(
         ui,
@@ -148,7 +208,8 @@ pub fn draw(ui: &Ui, l: &Layout, s: VehicleStats) {
         &raw_num(s.fuel_percent),
         "%",
         fuel_frac,
-        fuel_accent,
+        fuel_sev.color(GREEN),
+        fuel_sev,
         fuel_state,
         StatIcon::Fuel,
     );
@@ -156,11 +217,14 @@ pub fn draw(ui: &Ui, l: &Layout, s: VehicleStats) {
     let oil_frac = s
         .oil_f
         .map(|v| ((v as f32 - 100.0) / 170.0).clamp(0.0, 1.0));
-    let (oil_accent, oil_state) = match s.oil_f {
-        None => (AMBER, "AWAITING OBD-2"),
-        Some(v) if v >= 245 => (RED, "HIGH TEMP"),
-        Some(v) if v < 150 => (BLUE, "WARMING UP"),
-        Some(_) => (GREEN, "OPTIMAL"),
+    let oil_sev = oil_severity(s.oil_f);
+    let (oil_base, oil_state) = match (s.oil_f, oil_sev) {
+        (None, _) => (l.colors.accent, "AWAITING OBD-2"),
+        (_, Severity::Red) => (RED, "HIGH TEMP"),
+        (_, Severity::Orange) => (ORANGE, "HOT"),
+        (_, Severity::Yellow) => (YELLOW, "WARM"),
+        (Some(v), Severity::Normal) if v < 150 => (BLUE, "WARMING UP"),
+        (_, Severity::Normal) => (GREEN, "OPTIMAL"),
     };
     draw_stat_card(
         ui,
@@ -171,7 +235,8 @@ pub fn draw(ui: &Ui, l: &Layout, s: VehicleStats) {
         &raw_num(s.oil_f),
         "°F",
         oil_frac,
-        oil_accent,
+        oil_sev.color(oil_base),
+        oil_sev,
         oil_state,
         StatIcon::Oil,
     );
@@ -179,11 +244,14 @@ pub fn draw(ui: &Ui, l: &Layout, s: VehicleStats) {
     let cool_frac = s
         .coolant_f
         .map(|v| ((v as f32 - 100.0) / 145.0).clamp(0.0, 1.0));
-    let (cool_accent, cool_state) = match s.coolant_f {
-        None => (BLUE, "AWAITING OBD-2"),
-        Some(v) if v >= 225 => (RED, "OVERHEAT"),
-        Some(v) if v < 160 => (BLUE, "WARMING UP"),
-        Some(_) => (GREEN, "NORMAL"),
+    let cool_sev = coolant_severity(s.coolant_f);
+    let (cool_base, cool_state) = match (s.coolant_f, cool_sev) {
+        (None, _) => (BLUE, "AWAITING OBD-2"),
+        (_, Severity::Red) => (RED, "OVERHEAT"),
+        (_, Severity::Orange) => (ORANGE, "HOT"),
+        (_, Severity::Yellow) => (YELLOW, "WARM"),
+        (Some(v), Severity::Normal) if v < 160 => (BLUE, "WARMING UP"),
+        (_, Severity::Normal) => (GREEN, "NORMAL"),
     };
     draw_stat_card(
         ui,
@@ -194,7 +262,8 @@ pub fn draw(ui: &Ui, l: &Layout, s: VehicleStats) {
         &raw_num(s.coolant_f),
         "°F",
         cool_frac,
-        cool_accent,
+        cool_sev.color(cool_base),
+        cool_sev,
         cool_state,
         StatIcon::Coolant,
     );
@@ -204,12 +273,13 @@ fn draw_readings(ui: &Ui, l: &Layout, stats: VehicleStats) {
     let c = l.colors;
     let p = ui.painter();
     let readings = [
-        ("Range left", value(stats.range_mi, " mi")),
-        ("Fuel level", value(stats.fuel_percent, "%")),
-        ("Oil temperature", value(stats.oil_f, " °F")),
-        ("Coolant temperature", value(stats.coolant_f, " °F")),
+        ("Range left", value(stats.range_mi, " mi"), range_severity(stats.range_mi)),
+        ("Fuel level", value(stats.fuel_percent, "%"), fuel_severity(stats.fuel_percent)),
+        ("Oil temperature", value(stats.oil_f, " °F"), oil_severity(stats.oil_f)),
+        ("Coolant temperature", value(stats.coolant_f, " °F"), coolant_severity(stats.coolant_f)),
     ];
     let speed = raw_num(stats.mph);
+    let speed_sev = speed_severity(stats.mph);
     if l.style == Style::Tape {
         l.card(ui, l.rect(20., 77., 760., 245.), None);
         l.label_mono(
@@ -221,13 +291,21 @@ fn draw_readings(ui: &Ui, l: &Layout, stats: VehicleStats) {
             c.dim,
             "GPS SPEED",
         );
-        l.label_mono(ui, 154., 190., Align2::CENTER_CENTER, 75., c.accent, speed);
+        l.label_mono(
+            ui,
+            154.,
+            190.,
+            Align2::CENTER_CENTER,
+            75.,
+            speed_sev.color(c.accent),
+            speed,
+        );
         l.label_mono(ui, 154., 265., Align2::CENTER_CENTER, 18., c.dim, "M P H");
         p.line_segment(
             [l.point(285., 97.), l.point(285., 300.)],
             Stroke::new(l.scale, c.border),
         );
-        for (i, (name, val)) in readings.iter().enumerate() {
+        for (i, (name, val, sev)) in readings.iter().enumerate() {
             let y = 124. + i as f32 * 51.;
             l.label_mono(
                 ui,
@@ -238,29 +316,53 @@ fn draw_readings(ui: &Ui, l: &Layout, stats: VehicleStats) {
                 c.secondary,
                 name.to_uppercase(),
             );
-            l.label_mono(ui, 744., y, Align2::RIGHT_CENTER, 24., c.accent, val);
+            l.label_mono(
+                ui,
+                744.,
+                y,
+                Align2::RIGHT_CENTER,
+                24.,
+                sev.color(c.accent),
+                val,
+            );
         }
     } else if l.style == Style::Flow {
-        l.card(ui, l.rect(20., 80., 264., 254.), None);
+        l.card(
+            ui,
+            l.rect(20., 80., 264., 254.),
+            speed_sev.is_warn().then(|| speed_sev.color(c.accent)),
+        );
         l.label(ui, 152., 130., 16., c.dim, "GPS speed");
-        l.label(ui, 152., 201., 76., c.accent, speed);
+        l.label(ui, 152., 201., 76., speed_sev.color(c.accent), speed);
         l.label(ui, 152., 272., 19., c.secondary, "mph");
-        for (i, (name, val)) in readings.iter().enumerate() {
+        for (i, (name, val, sev)) in readings.iter().enumerate() {
             let x = 302. + (i % 2) as f32 * 246.;
             let y = 80. + (i / 2) as f32 * 135.;
-            l.card(ui, l.rect(x, y, 230., 119.), None);
+            l.card(
+                ui,
+                l.rect(x, y, 230., 119.),
+                sev.is_warn().then(|| sev.color(c.accent)),
+            );
             l.label_align(ui, x + 20., y + 32., Align2::LEFT_CENTER, 15., c.dim, name);
-            l.label_align(ui, x + 20., y + 77., Align2::LEFT_CENTER, 31., c.text, val);
+            l.label_align(
+                ui,
+                x + 20.,
+                y + 77.,
+                Align2::LEFT_CENTER,
+                31.,
+                sev.color(c.text),
+                val,
+            );
         }
     } else {
         l.label(ui, 163., 135., 17., c.dim, "GPS speed");
-        l.label(ui, 163., 203., 76., c.text, speed);
+        l.label(ui, 163., 203., 76., speed_sev.color(c.text), speed);
         l.label(ui, 163., 270., 18., c.dim, "mph");
         p.line_segment(
             [l.point(305., 90.), l.point(305., 320.)],
             Stroke::new(l.scale, c.border),
         );
-        for (i, (name, val)) in readings.iter().enumerate() {
+        for (i, (name, val, sev)) in readings.iter().enumerate() {
             let y = 115. + i as f32 * 60.;
             if i > 0 {
                 p.line_segment(
@@ -269,7 +371,15 @@ fn draw_readings(ui: &Ui, l: &Layout, stats: VehicleStats) {
                 );
             }
             l.label_align(ui, 348., y, Align2::LEFT_CENTER, 17., c.secondary, name);
-            l.label_align(ui, 750., y, Align2::RIGHT_CENTER, 23., c.text, val);
+            l.label_align(
+                ui,
+                750.,
+                y,
+                Align2::RIGHT_CENTER,
+                23.,
+                sev.color(c.text),
+                val,
+            );
         }
     }
 }
@@ -344,17 +454,14 @@ fn draw_speedometer_hero(ui: &Ui, l: &Layout, mph: Option<u16>) {
         );
     }
 
-    // Active luminous speed arc when speed is present
+    // Active luminous speed arc when speed is present (Normal -> Yellow -> Orange -> Red)
+    let speed_sev = speed_severity(mph);
     let speed_frac = mph
         .map(|v| (v as f32 / 160.0).clamp(0.0, 1.0))
         .unwrap_or(0.0);
     if speed_frac > 0.005 {
         let active_steps = ((steps as f32 * speed_frac).ceil() as usize).max(2);
-        let active_col = if speed_frac > 0.80 {
-            RED
-        } else {
-            l.colors.accent
-        };
+        let active_col = speed_sev.color(l.colors.accent);
         let active_pts: Vec<Pos2> = (0..=active_steps)
             .map(|i| {
                 let f = (i as f32 / active_steps as f32) * speed_frac;
@@ -391,7 +498,7 @@ fn draw_speedometer_hero(ui: &Ui, l: &Layout, mph: Option<u16>) {
         196.,
         Align2::CENTER_CENTER,
         52.,
-        l.colors.text,
+        speed_sev.color(l.colors.text),
         speed_str,
     );
     l.label(ui, 154., 234., 13., l.colors.dim, "M P H");
@@ -424,11 +531,12 @@ fn draw_stat_card(
     unit: &str,
     progress: Option<f32>,
     accent: Color32,
+    severity: Severity,
     status: &str,
     icon: StatIcon,
 ) {
-    let accent = if accent == RED {
-        RED
+    let accent = if severity.is_warn() {
+        accent
     } else {
         l.colors.highlight(accent)
     };
@@ -439,6 +547,14 @@ fn draw_stat_card(
 
     let p = ui.painter();
     let sc = l.scale;
+    if severity.is_warn() {
+        p.rect_stroke(
+            r,
+            14. * sc,
+            Stroke::new(1.5 * sc, alpha(accent, 185)),
+            StrokeKind::Inside,
+        );
+    }
 
     // Uppercase tracked metric title next to the left accent bar
     l.label_align(
@@ -464,7 +580,11 @@ fn draw_stat_card(
 
     // Bold high-contrast tabular numeral + cleanly separated unit
     let has_val = num != "—";
-    let num_col = if has_val { l.colors.text } else { l.colors.dim };
+    let num_col = if !has_val {
+        l.colors.dim
+    } else {
+        severity.color(l.colors.text)
+    };
     let num_galley = p.layout_no_wrap(num.to_string(), FontId::monospace(38. * sc), num_col);
     let num_pos = l.point(x + 22., y + 44.);
     let num_w = num_galley.size().x;
@@ -588,4 +708,32 @@ fn draw_stat_icon(p: &Painter, c: Pos2, r: f32, icon: StatIcon, color: Color32) 
 fn missing_is_not_zero() {
     assert_eq!(value(None::<u8>, "%"), "—%");
     assert_eq!(value(Some(0), "%"), "0%");
+}
+
+#[test]
+fn vehicle_stats_shift_yellow_orange_red() {
+    assert_eq!(oil_severity(Some(200)), Severity::Normal);
+    assert_eq!(oil_severity(Some(225)), Severity::Yellow);
+    assert_eq!(oil_severity(Some(240)), Severity::Orange);
+    assert_eq!(oil_severity(Some(255)), Severity::Red);
+
+    assert_eq!(coolant_severity(Some(195)), Severity::Normal);
+    assert_eq!(coolant_severity(Some(208)), Severity::Yellow);
+    assert_eq!(coolant_severity(Some(218)), Severity::Orange);
+    assert_eq!(coolant_severity(Some(230)), Severity::Red);
+
+    assert_eq!(fuel_severity(Some(50)), Severity::Normal);
+    assert_eq!(fuel_severity(Some(25)), Severity::Yellow);
+    assert_eq!(fuel_severity(Some(15)), Severity::Orange);
+    assert_eq!(fuel_severity(Some(8)), Severity::Red);
+
+    assert_eq!(range_severity(Some(150)), Severity::Normal);
+    assert_eq!(range_severity(Some(80)), Severity::Yellow);
+    assert_eq!(range_severity(Some(45)), Severity::Orange);
+    assert_eq!(range_severity(Some(20)), Severity::Red);
+
+    assert_eq!(speed_severity(Some(65)), Severity::Normal);
+    assert_eq!(speed_severity(Some(85)), Severity::Yellow);
+    assert_eq!(speed_severity(Some(100)), Severity::Orange);
+    assert_eq!(speed_severity(Some(120)), Severity::Red);
 }

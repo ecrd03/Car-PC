@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconnect Car PC USB touchscreen
+
+[Service]
+ExecStart=%h/Projects/Car-PC/scripts/phone-watch.sh %i
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

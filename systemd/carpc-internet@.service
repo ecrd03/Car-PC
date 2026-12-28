@@ -1,0 +1,11 @@
+[Unit]
+Description=USB internet for the Car PC touchscreen
+
+[Service]
+ExecStart=%h/Projects/Car-PC/scripts/phone-internet.sh %i
+Restart=always
+RestartSec=10
+TimeoutStopSec=8
+
+[Install]
+WantedBy=default.target

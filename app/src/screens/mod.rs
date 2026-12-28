@@ -4,6 +4,7 @@ mod audio;
 pub mod dashboard;
 pub mod dashcam;
 pub mod settings;
+pub mod stats;
 pub mod tracking;
 #[derive(Default, PartialEq, Clone, Copy)]
 pub enum Screen {
@@ -13,6 +14,7 @@ pub enum Screen {
     GPS,
     Drive,
     Settings,
+    Stats,
     Dashcam,
     Apps,
     Browser(carpc_linux::web::Site),

@@ -2,9 +2,20 @@
 
 After cloning, run `cp -n config.env.example config.env` before using `./setup.sh`. Adjust the wallpaper paths in `config.env` if you cloned outside `~/Projects/Car-PC`.
 
-Open **Car PC** from the Mint menu. The 674 × 379 logical window previews a 7-inch 16:9 screen on this 2880 × 1800 MacBook at 2× scaling. Use F11 on the installed panel. Spotify is home. Sign in directly with Spotify. Maps opens Google Maps for planning, with a separate GPS map button for live OpenStreetMap position. Vehicle and range readings stay blank without data. Settings includes volume controls for the MacBook output. No phone connection, playback transfer commands or lockouts are configured.
+Open **Car PC** from the Mint menu. The 674 × 379 logical window previews a 7-inch 16:9 screen on this 2880 × 1800 MacBook at 2× scaling. Use F11 on the installed panel. Spotify is home. Sign in directly with Spotify. Maps opens Google Maps for planning, with a separate GPS map button for live OpenStreetMap position. Vehicle and range readings stay blank without data. Settings includes volume controls for the MacBook output. The optional USB phone session is described below.
 
 Google Maps uses the embedded Chrome panel with a WebKitGTK fallback on X11. Switching screens hides it without opening a browser tab or discarding the map. Spotify opens at 75% of the desktop scale. Apps offers Netflix, HBO Max, Hulu, YouTube and the Steam store. Each site uses a dedicated Chrome profile under ~/.local/share/carpc. Select Apps to return to the launcher. Leaving a video site closes its panel. Subscription playback depends on the provider, account and browser support. Third-party pages control their own appearance and can open separate sign-in dialogs. Use F11 or Escape when the dashboard has keyboard focus. Spotify and Google Maps require internet. Spotify account playback rules still apply.
+
+Drag to move around the map. Use **+** and **−** in the top bar on Chrome and Android. On **GPS Map**, use the side buttons, pinch, double-tap, or scroll. Dragging or zooming at a point pauses GPS following. Tap **Recenter** once a fix is available to follow the car again.
+
+## Android Maps inside Car PC
+
+On this Linux x86-64 system, run `./scripts/install-phone-maps.sh` once to install the pinned scrcpy package. The existing USB launcher also requires its local ADB, Xvfb, Openbox and VNC tools. Start `./scripts/phone-session.sh` with the phone authorized and use AVNC as usual.
+
+In a new USB session, **Maps** starts Android Google Maps on a separate virtual display inside the dashboard. Search and start guidance there while parked. Android may prompt for location access again. **Web** selects the browser map, **Android** returns to the phone panel, and **GPS Map** opens the local tracking view. Switching panels keeps the Android display alive. If the display process fails, the dashboard switches to the web map. The desktop launcher keeps using web Maps.
+
+The car touchscreen reconnects through the enabled carpc-phone-watch@ service. It checks the authorized USB serial at login and after unplugging. Unlock the phone if prompted and enter the temporary AVNC password shown on the laptop if requested. To pause automatic launch, run `systemctl --user stop "carpc-phone-watch@*.service" carpc-phone.service`.
+Phone audio stays on Android. Spotify keeps the PC's selected audio output. Ending the session or restarting Car PC removes the virtual display and can interrupt navigation. Finish any active phone route before testing a new session.
 
 ## Settings
 
@@ -18,9 +29,19 @@ Open **Settings → Controls** for volume and map stats. Tap a stat to add or re
 
 GPS map reads local gpsd on port 2947. Install and configure gpsd for the USB receiver before using it. With a position fix and GPS map selected, nearby tile requests reveal the approximate area to OpenStreetMap. Tiles are cached in ~/.cache/carpc. No coordinates are forwarded to Google Maps by this integration.
 
+## USB internet for the Samsung
+
+The installed carpc-internet@ service runs [Gnirehtet 2.5.1](https://github.com/Genymobile/gnirehtet/releases/tag/v2.5.1) from ~/.local/share/carpc/gnirehtet. Android uses the VPN slot for public IPv4 traffic over USB, with Google DNS. Local networks such as Backup stay on Wi-Fi. The service starts at login and waits for the configured USB serial. If Android requests VPN permission, confirm it on the touchscreen.
+
+To turn sharing off, stop and disable the active carpc-internet@ instance with systemctl --user disable --now followed by its unit name, then disconnect Gnirehtet on Android. If the phone is unplugged and no longer has internet, disconnect Gnirehtet in Android VPN settings.
+
 ## Dashcam
 
-Front and Rear select a live preview through GStreamer. Leaving Dashcam closes the capture process. No footage or audio is recorded. The default V4L2 paths are /dev/video0 and /dev/video2. Set CARPC_FRONT_CAMERA and CARPC_REAR_CAMERA to your camera paths if they differ. Prefer stable paths under /dev/v4l/by-id when available. Verify the physical view of each camera before relying on the labels.
+On the USB touchscreen, Dashcam opens Peztio inside Car PC. Keep the Samsung connected to Backup. Select Connect for the A4 if it shows Camera Offline. If playback fails, leave fullscreen, tap the back arrow in Peztio and reconnect. Use the expand icon for landscape video. Leaving Dashcam closes the virtual display.
+
+On the laptop desktop, opening Dashcam looks for Backup on wlp3s0 when the NetworkManager profile carpc-backup exists. If visible, it temporarily replaces Auto Eric. Leaving Dashcam restores Auto Eric. Other active networks are left alone. Wi-Fi association alone does not provide video to the USB preview.
+
+On the desktop, Front and Rear select a live preview through GStreamer. Leaving Dashcam closes the capture process. No footage or audio is recorded. The default V4L2 paths are /dev/video0 and /dev/video2. Set CARPC_FRONT_CAMERA and CARPC_REAR_CAMERA to your camera paths if they differ. Prefer stable paths under /dev/v4l/by-id when available. Verify the physical view of each camera before relying on the labels.
 
 ## Development
 

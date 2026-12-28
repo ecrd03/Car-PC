@@ -36,12 +36,17 @@ pub enum Tab {
     #[default]
     Style,
     Controls,
+    Display,
 }
 
 pub fn draw(ui: &mut Ui, l: &Layout, prefs: &mut Preferences, tab: &mut Tab) -> Option<Event> {
-    for (i, (title, dest)) in [("Style", Tab::Style), ("Controls", Tab::Controls)]
-        .into_iter()
-        .enumerate()
+    for (i, (title, dest)) in [
+        ("Style", Tab::Style),
+        ("Controls", Tab::Controls),
+        ("Display", Tab::Display),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let x = 24. + i as f32 * 142.;
         let r = l.rect(x, 55., 140., 50.);
@@ -71,6 +76,41 @@ pub fn draw(ui: &mut Ui, l: &Layout, prefs: &mut Preferences, tab: &mut Tab) -> 
     );
     if *tab == Tab::Style {
         super::appearance::draw(ui, l, prefs);
+        return None;
+    }
+    if *tab == Tab::Display {
+        if std::env::var_os("CARPC_PHONE_SERIAL").is_some() {
+            row(ui, l, 176., "Fitted to phone", "Use − and + in Android Maps to zoom the map.");
+            return None;
+        }
+        row(ui, l, 176., "Screen format", "Landscape");
+        for (i, (title, wide)) in [("Standard 16:9", false), ("Note20", true)]
+            .into_iter()
+            .enumerate()
+        {
+            if l.button(
+                ui,
+                l.rect(278. + 248. * i as f32, 149., 236., 54.),
+                title,
+                prefs.note20 == wide,
+            ) {
+                prefs.note20 = wide;
+            }
+        }
+        let hint = if prefs.note20 {
+            "Note20 uses the available screen width, up to 20:9."
+        } else {
+            "Standard centers the dashboard in a 16:9 frame."
+        };
+        l.label_align(
+            ui,
+            36.,
+            250.,
+            Align2::LEFT_CENTER,
+            16.,
+            l.colors.secondary,
+            hint,
+        );
         return None;
     }
     let count = prefs.stats().len();
@@ -144,8 +184,12 @@ mod tests {
                 CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ctx, |ui| {
-                        let l =
-                            Layout::new(ui.max_rect(), Palette::new(prefs.theme()), prefs.style);
+                        let l = Layout::new(
+                            ui.max_rect(),
+                            Palette::new(prefs.theme()),
+                            prefs.style,
+                            prefs.note20,
+                        );
                         let mut page = tab.get();
                         assert!(draw(ui, &l, prefs, &mut page).is_none());
                         tab.set(page);
@@ -178,6 +222,12 @@ mod tests {
                 assert_eq!(prefs.theme(), theme);
             }
         }
+        tap(&mut prefs, 365., 82.);
+        frame(&mut prefs, vec![]);
+        tap(&mut prefs, 640., 176.);
+        assert!(prefs.note20);
+        tap(&mut prefs, 390., 176.);
+        assert!(!prefs.note20);
         tap(&mut prefs, 225., 82.);
         frame(&mut prefs, vec![]);
         tap(&mut prefs, 707., 182.);
@@ -205,8 +255,12 @@ mod tests {
                 CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ctx, |ui| {
-                        let l =
-                            Layout::new(ui.max_rect(), Palette::new(prefs.theme()), prefs.style);
+                        let l = Layout::new(
+                            ui.max_rect(),
+                            Palette::new(prefs.theme()),
+                            prefs.style,
+                            prefs.note20,
+                        );
                         if matches!(
                             draw(ui, &l, prefs, &mut Tab::Controls),
                             Some(super::Event::Restart)

@@ -91,10 +91,10 @@ impl Layout {
     pub fn nav_rect(&self, index: usize) -> Rect {
         let i = index as f32;
         match self.style {
-            Style::Studio => self.rect(i * 800. / 6., 382., 800. / 6., 68.),
-            Style::Tape => self.rect(14. + i * 129.5, 377., 124.5, 61.),
-            Style::Flow => self.rect(6., 6. + i * 73.5, 72., 70.),
-            Style::Original => self.rect(22. + 126.5 * i, 373., 121.5, 60.),
+            Style::Studio => self.rect(i * 800. / 7., 382., 800. / 7., 68.),
+            Style::Tape => self.rect(14. + i * 111., 377., 106., 61.),
+            Style::Flow => self.rect(6., 6. + i * 63., 72., 60.),
+            Style::Original => self.rect(22. + 108.5 * i, 373., 103.5, 60.),
         }
     }
     pub fn navigation_background(&self, ui: &Ui) {
@@ -224,12 +224,20 @@ mod tests {
                 vec2(800., 450.),
                 vec2(1024., 600.),
                 vec2(1280., 720.),
+                vec2(2308., 1080.),
+                vec2(2400., 1080.),
             ] {
                 let viewport = Rect::from_min_size(Pos2::ZERO, size);
-                let shell = Layout::new(viewport, Palette::new(style.default_theme()), style);
+                let shell = Layout::new(viewport, Palette::new(style.default_theme()), style, true);
+                if size.x >= 2308. {
+                    let full = shell.rect(0., 0., 800., 450.);
+                    assert!(full.expand(0.01).contains_rect(viewport));
+                    let standard = Layout::new(viewport, shell.colors, style, false);
+                    assert_eq!(standard.rect(0., 0., 800., 450.).width().round(), 1920.);
+                }
                 let media = shell.content().media_rect();
                 assert!(viewport.expand(0.01).contains_rect(media));
-                for i in 0..6 {
+                for i in 0..7 {
                     let nav = shell.nav_rect(i);
                     assert!(viewport.expand(0.01).contains_rect(nav));
                     assert!(!media.shrink(0.01).intersects(nav), "{style:?} at {size:?}");

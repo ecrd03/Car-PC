@@ -93,6 +93,7 @@ impl Stat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preferences {
     pub style: Style,
+    pub note20: bool,
     themes: [Theme; 4],
     stats: Vec<Stat>,
 }
@@ -100,6 +101,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             style: Style::default(),
+            note20: std::env::var_os("CARPC_NOTE20").is_some(),
             themes: Style::ALL.map(Style::default_theme),
             stats: vec![Stat::Range, Stat::Fuel, Stat::Oil, Stat::Speed],
         }
@@ -107,6 +109,14 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn media_zoom(&self) -> f32 {
+        if self.note20 {
+            1.92
+        } else {
+            1.0
+        }
+    }
+
     pub fn theme(&self) -> Theme {
         self.theme_for(self.style)
     }
@@ -149,6 +159,7 @@ impl Preferences {
             return Self::default();
         };
         let mut prefs = Self::default();
+        prefs.note20 = v["note20"].as_bool().unwrap_or(prefs.note20);
         let find_theme = |key: &Value| Theme::ALL.into_iter().find(|t| key == t.name());
         if let Some(style) = Style::ALL.into_iter().find(|s| v["style"] == s.name()) {
             prefs.style = style;
@@ -181,7 +192,7 @@ impl Preferences {
             .into_iter()
             .map(|s| (s.name().to_owned(), json!(self.theme_for(s).name())))
             .collect();
-        json!({"style":self.style.name(),"theme":self.theme().name(),"themes":themes,"map_stats":self.stats.iter().map(|s|s.name()).collect::<Vec<_>>()}).to_string()
+        json!({"note20":self.note20,"style":self.style.name(),"theme":self.theme().name(),"themes":themes,"map_stats":self.stats.iter().map(|s|s.name()).collect::<Vec<_>>()}).to_string()
     }
     pub fn save(&self) -> io::Result<()> {
         let path = Self::path()?;
@@ -196,8 +207,15 @@ impl Preferences {
 mod tests {
     use super::*;
     #[test]
+    fn media_zoom_follows_saved_format() {
+        assert_eq!(Preferences::decode(r#"{"note20":true}"#).media_zoom(), 1.92);
+        assert_eq!(Preferences::decode(r#"{"note20":false}"#).media_zoom(), 1.);
+    }
+
+    #[test]
     fn cap_and_order_survive_restart() {
         let mut p = Preferences::default();
+        p.note20 = !p.note20;
         assert!(!p.toggle(Stat::Coolant));
         assert!(p.toggle(Stat::Oil));
         assert!(p.toggle(Stat::Coolant));

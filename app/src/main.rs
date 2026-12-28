@@ -29,17 +29,18 @@ fn app_icon() -> Option<IconData> {
 fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--maps-view") {
         if let Some(parent) = std::env::args().nth(2).and_then(|v| v.parse().ok()) {
-            if let Err(err) = carpc_linux::maps::serve(parent) {
+            if let Err(err) = carpc_linux::maps::serve(parent, Preferences::load().media_zoom()) {
                 eprintln!("{err}");
                 std::process::exit(1)
             }
         }
         return Ok(());
     }
+    let touchscreen = std::env::var_os("CARPC_PHONE_SERIAL").is_some();
     let mut viewport = ViewportBuilder::default()
         .with_inner_size([674., 379.])
         .with_min_inner_size([640., 360.])
-        .with_fullscreen(std::env::args().any(|a| a == "--fullscreen"))
+        .with_fullscreen(touchscreen || std::env::args().any(|a| a == "--fullscreen"))
         .with_app_id("carpc");
     if let Some(icon) = app_icon() {
         viewport = viewport.with_icon(icon);
@@ -61,11 +62,15 @@ struct CarApp {
     settings_tab: screens::settings::Tab,
     parent: u32,
     spotify: Option<Panel>,
-    spotify_ready_at: Option<Instant>,
+    peztio: Option<Panel>,
+    camera_failed: bool,
+    phone_maps: Option<Panel>,
+    use_phone_maps: bool,
     maps_chrome: Option<Panel>,
     maps_fallback: Option<carpc_linux::maps::Maps>,
     browser: Option<(Site, Panel)>,
     camera: screens::dashcam::Dashcam,
+    stats: screens::stats::Stats,
     browser_error: bool,
     errors: [bool; 2],
     gps: mpsc::Receiver<Option<gps::Fix>>,
@@ -85,6 +90,9 @@ impl CarApp {
             _ => 0,
         };
         let ctx = cc.egui_ctx.clone();
+        if std::env::var_os("CARPC_PHONE_SERIAL").is_some() {
+            ctx.options_mut(|options| options.zoom_with_keyboard = false);
+        }
         let (send, gps) = mpsc::channel();
         std::thread::spawn(move || gps::watch(|f| send.send(f).is_ok()));
         let (actions, rx) = mpsc::sync_channel(8);
@@ -106,9 +114,13 @@ impl CarApp {
             program: std::env::current_exe().unwrap_or_else(|_| "/proc/self/exe".into()),
             prefs: Preferences::load(),
             settings_tab: Default::default(),
+            stats: Default::default(),
             parent,
             spotify: None,
-            spotify_ready_at: None,
+            peztio: None,
+            camera_failed: false,
+            phone_maps: None,
+            use_phone_maps: std::env::var_os("CARPC_PHONE_SERIAL").is_some(),
             maps_chrome: None,
             maps_fallback: None,
             browser: None,
@@ -120,6 +132,7 @@ impl CarApp {
             tracker: screens::tracking::Tracker::new(cc.egui_ctx.clone()),
             screen: match std::env::args().nth(1).as_deref() {
                 Some("--settings") => Screen::Settings,
+                Some("--stats") => Screen::Stats,
                 Some("--maps") => Screen::Maps,
                 Some("--gps") => Screen::GPS,
                 Some("--apps") => Screen::Apps,
@@ -155,11 +168,17 @@ impl CarApp {
             Screen::Dashcam => {
                 program.arg("--dashcam");
             }
+            Screen::Stats => {
+                program.arg("--stats");
+            }
             Screen::Spotify => {}
         }
         if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
             program.arg("--fullscreen");
         }
+        self.phone_maps = None;
+        self.peztio = None;
+        self.camera_failed = false;
         self.camera.close();
         // Detach live Spotify/Maps panels instead of destroying them so Refresh re-attaches in ~15ms.
         if let Some(p) = &mut self.spotify {
@@ -187,13 +206,16 @@ impl CarApp {
 
 impl eframe::App for CarApp {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        if ctx.input(|i| i.key_pressed(Key::F11)) {
+        let phone = std::env::var_os("CARPC_PHONE_SERIAL");
+        if phone.is_none() && ctx.input(|i| i.key_pressed(Key::F11)) {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(
                 !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
             ))
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+            if phone.is_none() {
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+            }
             self.screen = if matches!(self.screen, Screen::Browser(_)) {
                 Screen::Apps
             } else {
@@ -205,7 +227,12 @@ impl eframe::App for CarApp {
         CentralPanel::default()
             .frame(Frame::NONE.fill(colors.bg))
             .show(ctx, |ui| {
-                let shell = components::Layout::new(ui.max_rect(), colors, self.prefs.style);
+                let shell = components::Layout::new(
+                    ui.max_rect(),
+                    colors,
+                    self.prefs.style,
+                    phone.is_some() || self.prefs.note20,
+                );
                 let l = shell.content();
                 let body = l.body();
                 let previous_screen = self.screen;
@@ -218,6 +245,7 @@ impl eframe::App for CarApp {
                             Screen::Spotify => "Spotify",
                             Screen::Dashcam => "Dashcam",
                             Screen::Settings => "Settings",
+                            Screen::Stats => "Performance",
                             Screen::Apps => "Apps",
                             Screen::Browser(site) => site.title(),
                             Screen::Drive => "Vehicle",
@@ -269,10 +297,14 @@ impl eframe::App for CarApp {
                 ctx.request_repaint_after(Duration::from_secs(1));
                 let area = l.media_rect();
                 let px = ctx.pixels_per_point();
+                // Keep native panel bounds in physical pixels. Only their content zoom changes.
+                let media_zoom = self.prefs.media_zoom();
                 let bounds = [area.left(), area.top(), area.width(), area.height()]
                     .map(|v| (v * px).round() as i32);
 
                 if self.screen != Screen::Dashcam {
+                    self.peztio = None;
+                    self.camera_failed = false;
                     self.camera.close();
                 }
 
@@ -319,9 +351,9 @@ impl eframe::App for CarApp {
                     }
                 }
 
-                // Spotify embedded GPU-accelerated Chrome panel (gets full startup priority)
+                // Spotify embedded GPU-accelerated Chrome panel
                 if music && self.spotify.is_none() && !self.errors[0] {
-                    self.spotify = Panel::open(self.parent, Site::Spotify, px).ok();
+                    self.spotify = Panel::open(self.parent, Site::Spotify, px * media_zoom).ok();
                     self.errors[0] = self.spotify.is_none();
                 }
                 if let Some(player) = &mut self.spotify {
@@ -332,38 +364,54 @@ impl eframe::App for CarApp {
                                 l.label(ui, 400., 190., 20., colors.text, "Opening Spotify…");
                             }
                         }
-                        Ok(true) => {
-                            if self.spotify_ready_at.is_none() {
-                                self.spotify_ready_at = Some(Instant::now());
-                            }
-                        }
                         Err(e) => {
                             eprintln!("{e}");
                             self.errors[0] = true;
                             self.spotify = None;
-                            self.spotify_ready_at = None;
                         }
+                        _ => {}
                     }
                 }
 
-                // Google Maps: GPU-accelerated Chrome with staggered background pre-warming.
-                // Waits 2.5s after Spotify attaches so Spotify gets 100% CPU/network on startup,
-                // or opens immediately the instant the user taps Maps.
-                let google = self.screen == Screen::Maps;
-                let maps_prewarm_ok = google
-                    || !music
-                    || self
-                        .spotify_ready_at
-                        .is_some_and(|t| t.elapsed() >= Duration::from_millis(2500));
-                if self.parent != 0
-                    && maps_prewarm_ok
+                // Google Maps: GPU-accelerated Chrome opened ONLY when the user selects Maps
+                // (never pops up in the background on startup), then stays warm & hidden on tab switches.
+                let on_maps = self.screen == Screen::Maps;
+                if on_maps && self.use_phone_maps && self.parent != 0 && self.phone_maps.is_none() {
+                    if let Some(serial) = &phone {
+                        match Panel::phone_maps(self.parent, serial) {
+                            Ok(panel) => self.phone_maps = Some(panel),
+                            Err(e) => {
+                                eprintln!("Android Maps unavailable: {e}");
+                                self.use_phone_maps = false;
+                            }
+                        }
+                    }
+                }
+                if let Some(panel) = &mut self.phone_maps {
+                    let visible = on_maps && self.use_phone_maps;
+                    match panel.update(visible.then_some(bounds)) {
+                        Ok(false) if visible => {
+                            ctx.request_repaint_after(Duration::from_millis(16));
+                            l.label(ui, 400., 190., 19., colors.text, "Opening Android Maps…");
+                        }
+                        Err(e) => {
+                            eprintln!("{e}");
+                            self.phone_maps = None;
+                            self.use_phone_maps = false;
+                        }
+                        _ => {}
+                    }
+                }
+                let google = on_maps && !self.use_phone_maps;
+                if google
+                    && self.parent != 0
                     && self.maps_chrome.is_none()
                     && self.maps_fallback.is_none()
                     && !self.errors[1]
                 {
-                    if let Ok(panel) = Panel::open(self.parent, Site::Maps, px) {
+                    if let Ok(panel) = Panel::open(self.parent, Site::Maps, px * media_zoom) {
                         self.maps_chrome = Some(panel);
-                    } else if google {
+                    } else {
                         self.maps_fallback = carpc_linux::maps::Maps::start(self.parent).ok();
                         self.errors[1] = self.maps_fallback.is_none();
                     }
@@ -409,20 +457,75 @@ impl eframe::App for CarApp {
                 match self.screen {
                     Screen::Maps | Screen::GPS => {
                         if self.screen == Screen::GPS {
-                            self.tracker.draw(ui, &l, area, fix);
+                            self.tracker.draw(ui, &l, area, fix, media_zoom);
                         }
-                        screens::dashboard::strip(ui, &l, stats, self.prefs.stats());
+
                         let tracking = self.screen == Screen::GPS;
+                        let switch = phone.is_some() && !tracking;
+                        let zoom = !tracking && (self.use_phone_maps || self.maps_chrome.is_some());
+                        screens::dashboard::strip(ui, &l, stats, self.prefs.stats(), zoom);
+                        if zoom {
+                            let active = if self.use_phone_maps {
+                                &mut self.phone_maps
+                            } else {
+                                &mut self.maps_chrome
+                            };
+                            if let Some(panel) = active {
+                                for (x, text, closer) in [(514., "−", false), (572., "+", true)] {
+                                    if l.button(ui, l.rect(x, 6., 52., 44.), text, false) {
+                                        panel.zoom_map(closer);
+                                    }
+                                }
+                            }
+                        }
+                        let width = if switch { 70. } else { 152. };
+                        if switch && l.button(
+                            ui,
+                            l.rect(632., 8., 80., 40.),
+                            if self.use_phone_maps { "Web" } else { "Android" },
+                            false,
+                        ) {
+                            self.use_phone_maps = !self.use_phone_maps;
+                        }
                         if l.button(
                             ui,
-                            l.rect(632., 8., 152., 40.),
+                            l.rect(784. - width, 8., width, 40.),
                             if tracking { "Google Maps" } else { "GPS Map" },
                             false,
                         ) {
                             self.screen = if tracking { Screen::Maps } else { Screen::GPS };
                         }
                     }
-                    Screen::Dashcam => self.camera.draw(ui, &body),
+                    Screen::Dashcam => {
+                        if let Some(serial) = &phone {
+                            if !self.camera_failed && self.parent != 0 {
+                                let result = (|| {
+                                    if self.peztio.is_none() {
+                                        self.peztio = Some(Panel::phone_camera(self.parent, serial)?);
+                                    }
+                                    self.peztio.as_mut().unwrap().update(Some(bounds))
+                                })();
+                                match result {
+                                    Ok(true) => {}
+                                    Ok(false) => {
+                                        ctx.request_repaint_after(Duration::from_millis(30));
+                                        l.label(ui, 400., 190., 19., colors.text, "Opening Peztio…");
+                                    }
+                                    Err(e) => {
+                                        eprintln!("Peztio unavailable: {e}");
+                                        self.peztio = None;
+                                        self.camera_failed = true;
+                                    }
+                                }
+                            }
+                            if self.camera_failed && l.button(ui, l.rect(270., 165., 260., 56.), "Retry Peztio", true) {
+                                self.camera_failed = false;
+                            }
+                        } else {
+                            self.camera.draw(ui, &body);
+                        }
+                    }
+                    Screen::Stats => self.stats.draw(ui, &body),
                     Screen::Browser(_) => {}
                     Screen::Apps => {
                         if let Some(site) = screens::apps::draw(ui, &body) {
@@ -455,6 +558,13 @@ impl eframe::App for CarApp {
                             Some(screens::settings::Event::Restart) => self.restart(ctx),
                             None => {}
                         }
+                        if old.note20 != self.prefs.note20 {
+                            // Chrome reads its device scale at launch. Reopen on the next visit.
+                            self.spotify = None;
+                            self.maps_chrome = None;
+                            self.maps_fallback = None;
+                            self.errors = [false; 2];
+                        }
                         if old != self.prefs {
                             if let Err(e) = self.prefs.save() {
                                 eprintln!("Saving settings: {e}");
@@ -473,6 +583,7 @@ impl eframe::App for CarApp {
                     ("Dashcam", NavIcon::Dashcam, Screen::Dashcam),
                     ("OBD-2", NavIcon::Vehicle, Screen::Drive),
                     ("Apps", NavIcon::Apps, Screen::Apps),
+                    ("Stats", NavIcon::Stats, Screen::Stats),
                     ("Settings", NavIcon::Settings, Screen::Settings),
                 ]
                 .into_iter()

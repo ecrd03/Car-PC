@@ -1,10 +1,12 @@
 use crate::components::{Layout, *};
 use carpc_linux::camera::{Feed, Lens, SIZE};
 use eframe::egui::{self, *};
+use std::process::{ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct Dashcam {
+    wifi: Option<ChildStdin>,
     lens: Lens,
     feed: Option<Feed>,
     texture: Option<egui::TextureHandle>,
@@ -14,6 +16,11 @@ pub struct Dashcam {
 
 impl Dashcam {
     pub fn close(&mut self) {
+        self.wifi = None;
+        self.reset_feed();
+    }
+
+    fn reset_feed(&mut self) {
         self.feed = None;
         self.texture = None;
         self.error = None;
@@ -45,6 +52,16 @@ impl Dashcam {
     }
 
     pub fn draw(&mut self, ui: &mut Ui, l: &Layout) {
+        if self.wifi.is_none() {
+            if let Ok(mut helper) = Command::new("bash")
+                .args(["-c", include_str!("../../../scripts/dashcam-wifi.sh")])
+                .stdin(Stdio::piped())
+                .spawn()
+            {
+                self.wifi = helper.stdin.take();
+                std::thread::spawn(move || helper.wait());
+            }
+        }
         // Right camera selector panel card
         l.card(ui, l.rect(590., 62., 190., 288.), Some(RED));
         l.label(ui, 685., 92., 11.5, l.colors.accent, "CAMERA  FEED");
@@ -57,14 +74,14 @@ impl Dashcam {
                 lens.name(),
                 lens == self.lens,
             ) {
-                self.close();
+                self.reset_feed();
                 self.lens = lens;
             }
         }
 
         if self.error.is_none() {
             if let Err(e) = self.update(ui) {
-                self.close();
+                self.reset_feed();
                 self.error = Some(e);
             }
         }
@@ -78,7 +95,10 @@ impl Dashcam {
         if let Some(t) = &self.texture {
             p.image(
                 t.id(),
-                rect,
+                egui::Rect::from_center_size(
+                    rect.center(),
+                    t.size_vec2() * (rect.size() / t.size_vec2()).min_elem(),
+                ),
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                 Color32::WHITE,
             );
@@ -93,10 +113,8 @@ impl Dashcam {
                 l.colors.text,
                 self.error.as_deref().unwrap_or("Connecting…"),
             );
-            if self.error.is_some()
-                && l.button(ui, l.rect(223., 218., 150., 46.), "Retry", true)
-            {
-                self.close();
+            if self.error.is_some() && l.button(ui, l.rect(223., 218., 150., 46.), "Retry", true) {
+                self.reset_feed();
             }
         }
 

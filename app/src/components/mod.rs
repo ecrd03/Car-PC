@@ -25,8 +25,58 @@ pub const BLUE: Color32 = Color32::from_rgb(59, 130, 246);
 pub const GREEN: Color32 = Color32::from_rgb(34, 197, 94);
 pub const SPOTIFY_GREEN: Color32 = Color32::from_rgb(30, 215, 96);
 pub const AMBER: Color32 = Color32::from_rgb(245, 158, 11);
+pub const YELLOW: Color32 = Color32::from_rgb(250, 204, 21);
+pub const ORANGE: Color32 = Color32::from_rgb(249, 115, 22);
 pub const RED: Color32 = Color32::from_rgb(239, 68, 68);
 pub const PURPLE: Color32 = Color32::from_rgb(168, 85, 247);
+
+/// Unified 3-stage health warning scale used across all PC and OBD-2 telemetry stats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Severity {
+    Normal,
+    Yellow,
+    Orange,
+    Red,
+}
+
+impl Severity {
+    pub fn from_high(val: f32, yellow: f32, orange: f32, red: f32) -> Self {
+        if val >= red {
+            Self::Red
+        } else if val >= orange {
+            Self::Orange
+        } else if val >= yellow {
+            Self::Yellow
+        } else {
+            Self::Normal
+        }
+    }
+
+    pub fn from_low(val: f32, yellow: f32, orange: f32, red: f32) -> Self {
+        if val <= red {
+            Self::Red
+        } else if val <= orange {
+            Self::Orange
+        } else if val <= yellow {
+            Self::Yellow
+        } else {
+            Self::Normal
+        }
+    }
+
+    pub fn color(self, normal: Color32) -> Color32 {
+        match self {
+            Self::Normal => normal,
+            Self::Yellow => YELLOW,
+            Self::Orange => ORANGE,
+            Self::Red => RED,
+        }
+    }
+
+    pub fn is_warn(self) -> bool {
+        self != Self::Normal
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NavIcon {
@@ -35,6 +85,7 @@ pub enum NavIcon {
     Dashcam,
     Vehicle,
     Settings,
+    Stats,
     Apps,
 }
 
@@ -46,6 +97,7 @@ impl NavIcon {
             Self::Dashcam => RED,
             Self::Vehicle => CYAN,
             Self::Settings => AMBER,
+            Self::Stats => GREEN,
             Self::Apps => PURPLE,
         }
     }
@@ -86,25 +138,36 @@ pub struct Layout {
     pub colors: Palette,
     pub origin: Pos2,
     pub scale: f32,
+    width_factor: f32,
 }
 
 impl Layout {
-    pub fn new(r: Rect, colors: Palette, style: Style) -> Self {
+    pub fn new(r: Rect, colors: Palette, style: Style, note20: bool) -> Self {
         let scale = (r.width() / 800.).min(r.height() / 450.);
+        // Expand horizontal spacing and hit boxes, keeping type and circular gauges isotropic.
+        let width_factor = if note20 && scale > 0. {
+            (r.width() / (800. * scale)).clamp(1., 1.25)
+        } else {
+            1.
+        };
         Self {
+            width_factor,
             colors,
             style,
-            origin: r.center() - vec2(400., 225.) * scale,
+            origin: r.center() - vec2(400. * width_factor, 225.) * scale,
             scale,
         }
     }
 
     pub fn point(&self, x: f32, y: f32) -> Pos2 {
-        self.origin + vec2(x, y) * self.scale
+        self.origin + vec2(x * self.width_factor, y) * self.scale
     }
 
     pub fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
-        Rect::from_min_size(self.point(x, y), vec2(w, h) * self.scale)
+        Rect::from_min_size(
+            self.point(x, y),
+            vec2(w * self.width_factor, h) * self.scale,
+        )
     }
 
     pub fn label(&self, ui: &Ui, x: f32, y: f32, size: f32, color: Color32, text: impl ToString) {
@@ -589,6 +652,12 @@ fn draw_nav_icon(p: &Painter, c: Pos2, r: f32, icon: NavIcon, color: Color32) {
                 Stroke::new(sw * 1.15, color),
             );
             p.circle_filled(hub, r * 0.18, color);
+        }
+        NavIcon::Stats => {
+            for (i, h) in [0.8, 1.7, 1.2].into_iter().enumerate() {
+                let b = c + vec2((i as f32 - 1.) * 0.7, 0.85) * r;
+                p.line_segment([b, b - vec2(0., h * r)], Stroke::new(sw * 2., color));
+            }
         }
         NavIcon::Settings => {
             for (y, k) in [(-0.65, -0.35), (0., 0.35), (0.65, -0.12)] {

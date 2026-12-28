@@ -94,7 +94,7 @@ impl Drop for Maps {
     }
 }
 
-pub fn serve(parent: u32) -> Result<()> {
+pub fn serve(parent: u32, media_zoom: f32) -> Result<()> {
     let (c, _) = x11rb::connect(None)?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -161,7 +161,10 @@ pub fn serve(parent: u32) -> Result<()> {
                 visible = width > 0 && height > 0;
                 if visible {
                     gtk_window_resize(window, width, height);
-                    webkit_web_view_set_zoom_level(web, (width as f64 / 3200.).clamp(0.55, 0.80));
+                    webkit_web_view_set_zoom_level(
+                        web,
+                        (width as f64 / 3200.).clamp(0.55, 0.80) * f64::from(media_zoom),
+                    );
                     gtk_widget_show_all(window);
                     gtk_widget_grab_focus(web);
                     gdk_display_sync(gdk_display_get_default());

@@ -8,7 +8,7 @@ mkdir -p "$base/bin" "$base/share/carpc"
 exec 9>"$base/share/carpc/install.lock"
 flock 9
 source_hash() {
-  find Cargo.toml Cargo.lock app crates assets scripts/install-app.sh -type f -print0 |
+  find Cargo.toml Cargo.lock app crates assets scripts/dashcam-wifi.sh scripts/install-app.sh -type f -print0 |
     LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1
 }
 if [[ ${1:-} == --check ]]; then
