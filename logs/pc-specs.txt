@@ -1,0 +1,44 @@
+Car-PC test computer
+28 December 2026 | Linux Mint 22.3 (Zena)
+
+  Computer       Apple MacBook Pro (MacBookPro11,3)
+  Linux kernel   7.0.0-44-generic, x86_64
+  Processor      Intel Core i7-4850HQ, 2.30 GHz base, 3.50 GHz reported max
+  CPU layout     4 physical cores, 8 logical CPUs
+  Memory         15.52 GiB visible to Linux, 2 GiB swap
+  Storage        Apple SSD SM0512F, 465.9 GiB
+  Graphics       Intel Crystal Well integrated graphics
+                 NVIDIA GeForce GT 750M Mac Edition
+  OpenGL         NVE7 renderer reported by glxinfo
+  Display        2880 × 1800 internal panel, X11
+  Test window    674 × 379 logical pixels at 2× scale
+
+Linux advantages over Windows for this Car-PC build
+
+The main advantage is that this repository already implements the following
+integrations on Linux. A native Windows port would need replacements or
+adaptations for the Linux-specific parts.
+
+  Installation    The supplied shell scripts install the app, desktop
+                  launcher and services. The repository also includes
+                  removal scripts.
+  Dashboard       X11 supports the embedded Chrome panels and WebKitGTK
+                  fallback. Maps can stay open while the driver changes views.
+  Phone display   Xvfb and Openbox host a separate desktop for the USB
+                  touchscreen. The phone watcher handles reconnection.
+  Connectivity    A systemd user service starts USB internet sharing.
+                  NetworkManager scripts switch to the dashcam Wi-Fi
+                  profile and restore the previous configured connection.
+  Power           The power watcher reads Linux power-supply status and
+                  can suspend after a configurable delay when AC drops.
+  Automation      A systemd timer runs the day/night check at login and
+                  every minute. Service logs are available in the journal.
+  Cameras         GStreamer reads V4L2 devices. Stable /dev/v4l/by-id paths
+                  can keep front and rear camera assignments consistent.
+  GPS             The local gpsd service supplies position fixes. The map
+                  caches downloaded tiles in the user's Linux cache.
+  Audio           The dashboard uses pactl to control the audio output.
+
+These are implementation advantages for this project. Windows may provide
+similar capabilities through other APIs. The Linux speed test provides no
+comparison of Windows startup time, memory, battery life or frame rate.

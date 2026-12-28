@@ -1,0 +1,32 @@
+Car-PC speed test on Linux Mint 22.3
+28 December 2026 | MacBookPro11,3 | revision 60ef7f7
+
+The Drive window appeared in about 0.17 seconds on a typical launch.
+The installed executable matched the optimized Cargo release build byte for byte.
+
+Launch time in milliseconds
+  First launch in this session       188
+  Five repeat launches               175, 169, 173, 176, 157
+  Median across all six              174
+  Range                              157 to 188
+
+Idle resources on the sixth launch
+  CPU                                0.4% of one logical CPU
+  Resident memory                    110.7 MiB
+
+How to interpret the results
+  Each run started a fresh target/release/carpc --drive process on the
+  running X11 desktop. A monotonic timer started before process creation
+  and stopped when xwininfo reported IsViewable for the new process's
+  1348 × 758 window. The check used xprop to verify the process ID and
+  paused 5 ms between unsuccessful polls. Timing includes polling overhead.
+  File caches stayed warm. The first run was not a cold boot.
+
+  After a two-second settling period, the test measured the process's
+  user and system CPU time over ten idle seconds using /proc, then sampled
+  VmRSS. These figures cover the dashboard process alone.
+
+  Window visibility does not establish when controls respond or the first
+  frame finishes rendering. The test excluded the default Spotify launch,
+  web content, navigation, video, USB mirroring and vehicle hardware.
+  No Windows benchmark was run. See pc-specs.txt for platform differences.
